@@ -1,0 +1,11 @@
+.git
+.gitignore
+
+web/node_modules
+web/dist
+
+srv/trace-gui
+srv/web
+
+*.log
+.DS_Store

@@ -1,28 +1,45 @@
-# 编译 golang
-from golang:alpine3.20 as builder
+FROM node:20-alpine AS web-builder
 
-workdir /srv
+WORKDIR /src/web
 
-copy ./srv /srv
-run go build -o /app-bin .
+RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
 
-# 构建镜像
-# from nginx:stable-alpine
-from nginx:stable-alpine-perl
+COPY web/package.json web/pnpm-lock.yaml ./
 
-env TZ=Asia/Shanghai
+RUN pnpm install --frozen-lockfile
 
-copy ./nginx.conf /etc/nginx/nginx.conf
-copy ./web/dist /trace-gui_web
+COPY web/ ./
+RUN pnpm exec vite build
 
-copy --from=builder /app-bin /trace-gui_app
-copy ./entrypoint /trace-gui_entrypoint
-run chmod 755 /trace-gui_app /trace-gui_entrypoint
 
-workdir /trace-gui
-volume /trace-gui
-volume /nginx_logs
+FROM golang:1.21-alpine AS go-builder
 
-expose 9999
-entrypoint ["/trace-gui_entrypoint"]
-cmd []
+WORKDIR /src
+
+COPY srv/go.mod srv/go.sum ./
+
+RUN go mod download
+
+COPY srv/ ./
+
+# 这里必须在 go build 之前完成，因为 srv/main.go 使用了 //go:embed web/*
+COPY --from=web-builder /src/web/dist ./web
+
+# 编译静态 Go 二进制，去掉调试信息以减小镜像体积
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /trace-gui_app .
+
+
+FROM alpine:3.20
+ENV TZ=Asia/Shanghai
+
+RUN apk add --no-cache ca-certificates tzdata
+
+COPY --from=go-builder /trace-gui_app /trace-gui_app
+
+WORKDIR /trace-gui
+
+VOLUME ["/trace-gui"]
+
+EXPOSE 80
+
+ENTRYPOINT ["/trace-gui_app"]
